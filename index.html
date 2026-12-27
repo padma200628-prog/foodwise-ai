@@ -917,28 +917,40 @@
     }
 
     // 5. MY KITCHEN FRIDGE TRACKER & PRIVATE LOCATION HISTORY (Guest Gate)
-    function saveCurrentToKitchen() {
+    async function saveCurrentToKitchen() {
       if (!state.currentProduct) return;
       if (!state.user) {
         openAuthModal();
-        showToast("🔐 Sign in once to save items to My Kitchen Fridge Tracker.", "info");
+        showToast("🔐 Sign in to securely sync your kitchen items.", "info");
         return;
       }
-      const exists = state.kitchenItems.some(k => k.batchId === state.currentProduct.batchId);
-      if (!exists) {
-        state.kitchenItems.unshift({
-          ...state.currentProduct,
-          savedAt: new Date().toLocaleDateString()
-        });
-        localStorage.setItem(STORAGE_KEYS.KITCHEN, JSON.stringify(state.kitchenItems));
-      }
+      const product = state.currentProduct;
+      const exists = state.kitchenItems.some(k => k.batchId === product.batchId);
+      if (exists) { showToast("This item is already in My Kitchen.", "info"); return; }
+      const { data, error } = await ZUMI_SUPABASE.from("kitchen_items").insert({
+        user_id: state.user.id,
+        item_name: product.name || product.batchId,
+        brand: product.manufacturer || null,
+        barcode: product.barcode || product.batchId || null,
+        manufacturing_date: product.manufacturingDate || null,
+        expiry_date: product.expiryDate || null,
+        storage_location: "Fridge",
+        notes: "Added from ZUMI product scan"
+      }).select().single();
+      if (error) { showToast("Could not save to cloud: " + error.message, "warn"); return; }
+      state.kitchenItems.unshift({ id: data.id, batchId: data.barcode || data.id, name: data.item_name, brand: data.brand, expiryDate: data.expiry_date, manufacturingDate: data.manufacturing_date, savedAt: data.added_at, storageLocation: data.storage_location });
       renderKitchen();
-      showToast(`🧊 Added "${state.currentProduct.name}" to My Kitchen!`, "success");
+      showToast(`🧊 "${product.name}" saved to your cloud kitchen!`, "success");
     }
 
-    function removeKitchenItem(batchId) {
+    async function removeKitchenItem(batchId) {
+      if (!state.user) return;
+      const item = state.kitchenItems.find(k => k.batchId === batchId);
+      if (item?.id) {
+        const { error } = await ZUMI_SUPABASE.from("kitchen_items").delete().eq("id", item.id);
+        if (error) { showToast("Could not remove cloud item: " + error.message, "warn"); return; }
+      }
       state.kitchenItems = state.kitchenItems.filter(k => k.batchId !== batchId);
-      localStorage.setItem(STORAGE_KEYS.KITCHEN, JSON.stringify(state.kitchenItems));
       renderKitchen();
       showToast("🗑️ Removed item from My Kitchen.", "info");
     }
