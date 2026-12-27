@@ -640,7 +640,7 @@
       currentProduct: null,
       compareTray: [],
       cachedScans: JSON.parse(localStorage.getItem(STORAGE_KEYS.CACHE) || "[]"),
-      kitchenItems: JSON.parse(localStorage.getItem(STORAGE_KEYS.KITCHEN) || "[]"),
+      kitchenItems: [], // Private kitchen data is loaded only from the authenticated Supabase account.
       activePresets: JSON.parse(localStorage.getItem(STORAGE_KEYS.FAMILY) || '["child"]'),
       privateHistory: JSON.parse(localStorage.getItem(STORAGE_KEYS.HISTORY) || "[]"),
       communityReports: JSON.parse(localStorage.getItem(STORAGE_KEYS.REPORTS) || "null") || [
