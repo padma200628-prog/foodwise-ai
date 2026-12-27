@@ -766,6 +766,20 @@
 
       state.currentProduct = product;
       renderScanResult(product, servedFromCache);
+      if (state.user && !state.offlineSimulated) saveProductScan(product).catch(err => console.error("ZUMI scan sync:", err));
+    }
+
+    async function saveProductScan(product) {
+      const { error } = await ZUMI_SUPABASE.from("product_scans").insert({
+        user_id: state.user.id,
+        barcode: product.barcode || product.batchId || null,
+        product_snapshot: product,
+        manufacturing_date: product.manufacturingDate || null,
+        expiry_date: product.expiryDate || null,
+        date_source: product.dateSource || null,
+        date_confidence: product.dateConfidence ?? null
+      });
+      if (error) showToast("Scan shown, but cloud history sync failed: " + error.message, "warn");
     }
 
     function renderScanResult(product, servedFromCache) {
