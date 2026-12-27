@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ZUMI Food Safety Intelligence Platform | Enterprise v5.0</title>
   <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
     :root {
       --font-scale: 1;
@@ -452,31 +453,30 @@
 
   </main>
 
-  <!-- Sign-In Modal (Triggered Only When Saving Private Kitchen / Location History) -->
-  <div id="authModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+  <!-- Supabase-backed consumer authentication -->
+  <div id="authModal" class="hidden fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 border border-slate-200">
       <div class="flex items-center justify-between">
-        <h3 class="text-lg font-black text-slate-900">🔐 Sign In to Save Personal Data</h3>
-        <button onclick="closeAuthModal()" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+        <h3 id="authTitle" class="text-lg font-black text-slate-900">🔐 Your ZUMI Account</h3>
+        <button onclick="closeAuthModal()" aria-label="Close" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
       </div>
-      <p class="text-xs text-slate-600 leading-relaxed">
-        Guest Quick Scan works without an account. Sign in to sync your <strong>My Kitchen Expiry Tracker</strong>, <strong>Family Allergy Profiles</strong>, and <strong>Private Location History</strong>.
-      </p>
-      <div class="space-y-3 text-xs">
-        <div>
-          <label class="block font-bold text-slate-700 mb-1">Display Name / Email</label>
-          <input id="loginEmailInput" type="text" value="mikku.consumer@zumi.in"
-            class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-semibold" />
-        </div>
-        <button onclick="completeSignIn('Consumer')"
-          class="w-full py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-extrabold text-sm shadow">
-          ✅ Continue as Consumer (Sync Kitchen & History)
-        </button>
-        <button onclick="completeSignIn('Admin')"
-          class="w-full py-2 rounded-xl bg-slate-800 text-white font-bold text-xs">
-          🛡️ Admin Registry Access
-        </button>
+      <p class="text-xs text-slate-600">Create your own account or sign in. Your private data is stored securely under your account.</p>
+      <div id="authNameWrap">
+        <label class="block font-bold text-slate-700 mb-1 text-xs" for="authName">Your name</label>
+        <input id="authName" autocomplete="name" maxlength="80" placeholder="Enter your name" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-semibold text-sm" />
       </div>
+      <div>
+        <label class="block font-bold text-slate-700 mb-1 text-xs" for="loginEmailInput">Email address</label>
+        <input id="loginEmailInput" type="email" autocomplete="email" required placeholder="you@example.com" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-semibold text-sm" />
+      </div>
+      <div>
+        <label class="block font-bold text-slate-700 mb-1 text-xs" for="authPassword">Password</label>
+        <input id="authPassword" type="password" autocomplete="current-password" minlength="8" required placeholder="At least 8 characters" class="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-semibold text-sm" />
+      </div>
+      <p id="authError" role="alert" class="hidden text-xs text-rose-700 bg-rose-50 rounded-lg p-2"></p>
+      <button id="authSubmitBtn" onclick="submitAuth()" class="w-full py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 text-white font-extrabold text-sm shadow">Create account</button>
+      <button id="authModeBtn" onclick="toggleAuthMode()" class="w-full text-xs font-bold text-blue-700">Already have an account? Sign in</button>
+      <p class="text-[10px] text-slate-500 text-center">ZUMI never asks you to share your password with anyone.</p>
     </div>
   </div>
 
@@ -636,7 +636,7 @@
       darkMode: false,
       largeText: false,
       offlineSimulated: false,
-      user: JSON.parse(localStorage.getItem(STORAGE_KEYS.USER) || "null"),
+      user: null,
       currentProduct: null,
       compareTray: [],
       cachedScans: JSON.parse(localStorage.getItem(STORAGE_KEYS.CACHE) || "[]"),
@@ -1231,25 +1231,96 @@
       document.getElementById("authModal").classList.add("hidden");
     }
 
-    function completeSignIn(role) {
-      const email = document.getElementById("loginEmailInput").value.trim() || "mikku.consumer@zumi.in";
-      state.user = { email, role };
-      localStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(state.user));
-      closeAuthModal();
-      updateAuthUI();
-      showToast(`✅ Signed in as ${email} (${role})`, "success");
-    }
+    // Supabase client: publishable key is designed for browser use; RLS protects user data.
+    const ZUMI_SUPABASE_URL = "https://ufevcfjnnqjtovpvivte.supabase.co";
+    const ZUMI_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_f9ULMM-K-3qlsvy8YFr6uA_W74Vpfwd";
+    const ZUMI_SUPABASE = window.supabase.createClient(ZUMI_SUPABASE_URL, ZUMI_SUPABASE_PUBLISHABLE_KEY);
+    let authMode = "signup";
 
+    function openAuthModal() {
+      document.getElementById("authModal").classList.remove("hidden");
+      document.getElementById("authError").classList.add("hidden");
+      document.getElementById("authEmailInput")?.focus();
+      document.getElementById("loginEmailInput").focus();
+    }
+    function closeAuthModal() { document.getElementById("authModal").classList.add("hidden"); }
+    function toggleAuthMode() {
+      authMode = authMode === "signup" ? "signin" : "signup";
+      document.getElementById("authTitle").textContent = authMode === "signup" ? "🔐 Create your ZUMI Account" : "🔐 Welcome back";
+      document.getElementById("authNameWrap").classList.toggle("hidden", authMode === "signin");
+      document.getElementById("authPassword").setAttribute("autocomplete", authMode === "signup" ? "new-password" : "current-password");
+      document.getElementById("authSubmitBtn").textContent = authMode === "signup" ? "Create account" : "Sign in";
+      document.getElementById("authModeBtn").textContent = authMode === "signup" ? "Already have an account? Sign in" : "New to ZUMI? Create an account";
+      document.getElementById("authError").classList.add("hidden");
+    }
+    async function submitAuth() {
+      const email = document.getElementById("loginEmailInput").value.trim().toLowerCase();
+      const password = document.getElementById("authPassword").value;
+      const displayName = document.getElementById("authName").value.trim();
+      const errorBox = document.getElementById("authError");
+      errorBox.classList.add("hidden");
+      if (!email || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) { errorBox.textContent = "Enter a valid email address."; errorBox.classList.remove("hidden"); return; }
+      if (password.length < 8) { errorBox.textContent = "Password must contain at least 8 characters."; errorBox.classList.remove("hidden"); return; }
+      const submit = document.getElementById("authSubmitBtn"); submit.disabled = true; submit.textContent = "Please wait…";
+      try {
+        let result;
+        if (authMode === "signup") {
+          result = await ZUMI_SUPABASE.auth.signUp({ email, password, options: { data: { display_name: displayName } } });
+        } else {
+          result = await ZUMI_SUPABASE.auth.signInWithPassword({ email, password });
+        }
+        if (result.error) throw result.error;
+        if (authMode === "signup" && !result.data.session) {
+          errorBox.textContent = "Account created! Check your email and confirm your address, then return here to sign in.";
+          errorBox.classList.remove("hidden"); return;
+        }
+        await applyAuthenticatedUser(result.data.user);
+        closeAuthModal();
+        showToast(authMode === "signup" ? "🎉 ZUMI account created!" : "✅ Signed in successfully.", "success");
+      } catch (err) {
+        errorBox.textContent = err.message || "Authentication failed. Please try again.";
+        errorBox.classList.remove("hidden");
+      } finally {
+        submit.disabled = false; submit.textContent = authMode === "signup" ? "Create account" : "Sign in";
+      }
+    }
+    async function applyAuthenticatedUser(user) {
+      if (!user) { state.user = null; state.kitchenItems = []; updateAuthUI(); return; }
+      state.user = { id: user.id, email: user.email, role: "Consumer", displayName: user.user_metadata?.display_name || user.email?.split("@")[0] || "Consumer" };
+      await ZUMI_SUPABASE.from("profiles").upsert({ user_id: user.id, display_name: state.user.displayName }, { onConflict: "user_id" });
+      const { data, error } = await ZUMI_SUPABASE.from("kitchen_items").select("*").order("created_at", { ascending: false });
+      if (error) throw error;
+      state.kitchenItems = (data || []).map(row => ({ id: row.id, batchId: row.barcode || row.id, name: row.item_name, brand: row.brand, expiryDate: row.expiry_date, manufacturingDate: row.manufacturing_date, savedAt: row.added_at, storageLocation: row.storage_location }));
+      updateAuthUI(); renderKitchen();
+    }
+    async function signOutUser() {
+      const { error } = await ZUMI_SUPABASE.auth.signOut();
+      if (error) { showToast("Could not sign out: " + error.message, "warn"); return; }
+      state.user = null; state.kitchenItems = []; updateAuthUI(); renderKitchen(); showToast("Signed out. Your cloud data remains safely stored.", "info");
+    }
     function updateAuthUI() {
       const btn = document.getElementById("authStatusBtn");
       if (state.user) {
         btn.textContent = `✅ ${state.user.email.split("@")[0]} (Sign Out)`;
+        btn.onclick = signOutUser;
         document.getElementById("kitchenUserBadge").textContent = `Synced: ${state.user.email}`;
       } else {
         btn.textContent = "👤 Guest Mode (Sign In)";
+        btn.onclick = openAuthModal;
         document.getElementById("kitchenUserBadge").textContent = "Sign in to sync kitchen items";
       }
       renderPrivateHistory();
+    }
+    async function restoreSupabaseSession() {
+      const { data, error } = await ZUMI_SUPABASE.auth.getSession();
+      if (error) { console.error("ZUMI session restore:", error); return; }
+      if (data.session) {
+        try { await applyAuthenticatedUser(data.session.user); }
+        catch (err) { console.error("ZUMI cloud sync:", err); showToast("Signed in, but cloud data could not load: " + err.message, "warn"); }
+      } else { updateAuthUI(); }
+      ZUMI_SUPABASE.auth.onAuthStateChange((_event, session) => {
+        if (!session) { state.user = null; state.kitchenItems = []; updateAuthUI(); renderKitchen(); }
+      });
     }
 
     // Initialize App on Load
@@ -1261,6 +1332,7 @@
       }
       updateCacheIndicators();
       updateAuthUI();
+      restoreSupabaseSession();
       renderFamilyPresets();
       renderKitchen();
       renderCompareTray();
